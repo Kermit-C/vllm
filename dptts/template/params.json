@@ -1,0 +1,37 @@
+{
+    "dptts": {
+        "codebook": 8,
+        "vocab_size": 10000,
+        "text_vocab_size": 128258,
+        "acoustic_vocab_size": 2048,
+        "bos_token_id": 1,
+        "eos_token_id": 2,
+        "text_pad_token_id": 128256,
+        "acoustic_infer_token_id": 128257,
+        "acoustic_delay_pad_token_id": 2049,
+        "acoustic_delay_eos_token_id": 2048,
+        "acoustic_delay_num_tokens": 2
+    },
+    "temporal": {
+        "n_layers": 10,
+        "n_heads": 8,
+        "dim": 1024,
+        "vocab_size": 0,
+        "norm_eps": 1e-5,
+        "rope_theta": 500000.0,
+        "max_position_embeddings": 4096,
+        "multiple_of": 256,
+        "ffn_dim_multiplier": 1
+    },
+    "depth": {
+        "n_layers": 6,
+        "n_heads": 8,
+        "dim": 1024,
+        "vocab_size": 0,
+        "norm_eps": 1e-5,
+        "rope_theta": 500000.0,
+        "max_position_embeddings": 4096,
+        "multiple_of": 256,
+        "ffn_dim_multiplier": 1
+    }
+}

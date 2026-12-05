@@ -219,6 +219,7 @@ class Attention(nn.Module):
                                   attn_metadata,
                                   output=output)
             else:
+                # Kermit: 从这里进入
                 torch.ops.vllm.unified_attention_with_output(
                     query, key, value, output, self.layer_name)
             return output.view(-1, hidden_size)

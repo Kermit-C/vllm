@@ -58,7 +58,7 @@ else:
     xgr = LazyLoader("xgr", globals(), "xgrammar")
 
 logger = init_logger(__name__)
-
+global_gpu_model_runner: Optional["GPUModelRunner"] = None  # Kermit DPTTS
 
 class GPUModelRunner(LoRAModelRunnerMixin):
 
@@ -67,6 +67,10 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         vllm_config: VllmConfig,
         device: torch.device,
     ):
+        # Kermit DPTTS
+        global global_gpu_model_runner
+        global_gpu_model_runner = self
+
         self.vllm_config = vllm_config
         self.model_config = vllm_config.model_config
         self.cache_config = vllm_config.cache_config
@@ -554,22 +558,25 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         # where K is the max_num_blocks_per_req and the block size is 2.
         # NOTE(woosuk): We can't simply use `token_indices // block_size` here
         # because M (max_model_len) is not necessarily divisible by block_size.
-        block_table_indices = (req_indices * self.max_num_blocks_per_req +
-                               positions_np // self.block_size)
+        block_table_indices = (
+            req_indices * self.max_num_blocks_per_req + positions_np // self.block_size
+        )
         block_table_cpu = self.input_batch.block_table.get_cpu_tensor()
         block_numbers = block_table_cpu.flatten()[block_table_indices].numpy()
         block_offsets = positions_np % self.block_size
-        np.add(block_numbers * self.block_size,
-               block_offsets,
-               out=self.slot_mapping_np[:total_num_scheduled_tokens])
+        np.add(
+            block_numbers * self.block_size,
+            block_offsets,
+            out=self.slot_mapping_np[:total_num_scheduled_tokens],
+        )
 
         # Prepare the attention metadata.
         self.query_start_loc_np[0] = 0
         self.query_start_loc_np[1:num_reqs + 1] = cu_num_tokens
 
         self.seq_lens_np[:num_reqs] = (
-            self.input_batch.num_computed_tokens_cpu[:num_reqs] +
-            num_scheduled_tokens)
+            self.input_batch.num_computed_tokens_cpu[:num_reqs] + num_scheduled_tokens
+        )
 
         # Copy the tensors to the GPU.
         self.input_ids[:total_num_scheduled_tokens].copy_(
@@ -1108,6 +1115,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         hidden_states = hidden_states[:num_scheduled_tokens]
         sample_hidden_states = hidden_states[logits_indices]
         logits = self.model.compute_logits(sample_hidden_states, None)
+        # logits = self.model.compute_logits(hidden_states, None)  # KermitFix
 
         # Apply structured output bitmasks if present
         if scheduler_output.grammar_bitmask is not None:
@@ -1115,6 +1123,38 @@ class GPUModelRunner(LoRAModelRunnerMixin):
 
         # Sample the next token and get logprobs if needed.
         sampling_metadata = self.input_batch.sampling_metadata
+        # # KermitFix
+        # num_reqs = logits.size(0)
+        # sampling_metadata.temperature = (
+        #     sampling_metadata.temperature[0].repeat(num_reqs)
+        #     if sampling_metadata.temperature is not None
+        #     else None
+        # )
+        # sampling_metadata.top_p = (
+        #     sampling_metadata.top_p[0].repeat(num_reqs)
+        #     if sampling_metadata.top_p is not None
+        #     else None
+        # )
+        # sampling_metadata.top_k = (
+        #     sampling_metadata.top_k[0].repeat(num_reqs)
+        #     if sampling_metadata.top_k is not None
+        #     else None
+        # )
+        # sampling_metadata.frequency_penalties = (
+        #     sampling_metadata.frequency_penalties[0].repeat(num_reqs)
+        #     if sampling_metadata.frequency_penalties is not None
+        #     else None
+        # )
+        # sampling_metadata.presence_penalties = (
+        #     sampling_metadata.presence_penalties[0].repeat(num_reqs)
+        #     if sampling_metadata.presence_penalties is not None
+        #     else None
+        # )
+        # sampling_metadata.repetition_penalties = (
+        #     sampling_metadata.repetition_penalties[0].repeat(num_reqs)
+        #     if sampling_metadata.repetition_penalties is not None
+        #     else None
+        # )
         if spec_decode_metadata is None:
             sampler_output = self.sampler(
                 logits=logits,
@@ -1178,9 +1218,22 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         # Get the valid generated tokens.
         sampled_token_ids = sampler_output.sampled_token_ids
         max_gen_len = sampled_token_ids.shape[-1]
+        # KermitFix: 注释掉
         if max_gen_len == 1:
             # No spec decode tokens.
             valid_sampled_token_ids = sampled_token_ids.tolist()
+        # if not self.use_spec_decode:  # KermitFix
+        #     # No spec decode tokens.
+        #     parsed_sampled_token_ids = sampled_token_ids.tolist()
+        #     # KermitFix
+        #     valid_sampled_token_ids = []
+        #     last_logits_index = 0
+        #     for curr_logits_index in logits_indices.tolist():
+        #         curr_sampled_token_ids = []
+        #         for i in range(last_logits_index, curr_logits_index + 1):
+        #             curr_sampled_token_ids += parsed_sampled_token_ids[i]
+        #         valid_sampled_token_ids += [curr_sampled_token_ids]
+        #         last_logits_index = curr_logits_index + 1
         else:
             # Includes spec decode tokens.
             valid_sampled_token_ids = self.rejection_sampler.parse_output(
